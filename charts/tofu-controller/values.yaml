@@ -18,7 +18,9 @@ nameOverride: ""
 fullnameOverride: ""
 # -- Additional deployment labels for the controller
 deploymentLabels: {}
-# -- Additional pod annotations
+# -- Additional deployment annotations for controller and branch-planner
+annotations: {}
+# -- Additional pod annotations for controller and branch-planner
 podAnnotations: {}
 # -- Additional pod labels
 podLabels: {}
