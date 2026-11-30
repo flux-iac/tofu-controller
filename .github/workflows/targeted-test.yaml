@@ -37,7 +37,7 @@ jobs:
           tofu --version
       - name: Setup Kustomize
         if: "!github.event.pull_request.head.repo.fork"
-        uses: fluxcd/pkg/actions/kustomize@5e6f942cdd300f4092c0be92c7ef54c72af65476 # main
+        uses: fluxcd/pkg/actions/kustomize@3a999db026f7c9e0a9c91083bbc071cec61e415c # main
       - name: Run tests
         run: |
           make install-envtest
