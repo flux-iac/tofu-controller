@@ -288,10 +288,13 @@ func (r *TerraformReconciler) checkDependencies(ctx context.Context, terraform *
 
 		if tDep.Spec.SourceRef.Name == terraform.Spec.SourceRef.Name &&
 			tDep.Spec.SourceRef.Namespace == terraform.Spec.SourceRef.Namespace &&
-			tDep.Spec.SourceRef.Kind == terraform.Spec.SourceRef.Kind &&
-			sourceRevision != tDep.Status.LastAppliedRevision &&
-			sourceRevision != tDep.Status.LastPlannedRevision {
-			return fmt.Errorf("dependency '%s' is not updated yet", dependencyName)
+			tDep.Spec.SourceRef.Kind == terraform.Spec.SourceRef.Kind {
+			if sourceRevision != tDep.Status.LastAppliedRevision &&
+				sourceRevision != tDep.Status.LastPlannedRevision {
+				return fmt.Errorf("dependency '%s' is not updated yet", dependencyName)
+			}
+		} else if err := r.checkDependencyCaughtUp(ctx, tDep, dependencyName); err != nil {
+			return err
 		}
 
 		// If WriteOutputsToSecret is set, check whether we can access the secret
@@ -307,6 +310,30 @@ func (r *TerraformReconciler) checkDependencies(ctx context.Context, terraform *
 		}
 	}
 
+	return nil
+}
+
+// checkDependencyCaughtUp reports whether a dependency that reads a different
+// source than its dependant has planned or applied the current artifact of
+// its own source. Without this, a dependant whose source changed at the same
+// time as its dependency's (for example two ExternalArtifacts generated from
+// one monorepo commit) can run before the dependency has applied the change.
+func (r *TerraformReconciler) checkDependencyCaughtUp(ctx context.Context, tDep *infrav1.Terraform, dependencyName types.NamespacedName) error {
+	depSource, err := r.resolveSource(ctx, tDep)
+	if err != nil {
+		// Not wrapped: a dependency whose own source cannot be read is a
+		// dependency that is not ready, not an access error of the dependant.
+		return fmt.Errorf("dependency '%s' source is not available: %s", dependencyName, err.Error())
+	}
+	if depSource.GetArtifact() == nil {
+		return fmt.Errorf("dependency '%s' source has no artifact yet", dependencyName)
+	}
+
+	depRevision := depSource.GetArtifact().Revision
+	if depRevision != tDep.Status.LastAppliedRevision &&
+		depRevision != tDep.Status.LastPlannedRevision {
+		return fmt.Errorf("dependency '%s' is not updated yet", dependencyName)
+	}
 	return nil
 }
 
