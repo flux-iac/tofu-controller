@@ -319,6 +319,12 @@ func (r *TerraformReconciler) checkDependencies(ctx context.Context, terraform *
 // time as its dependency's (for example two ExternalArtifacts generated from
 // one monorepo commit) can run before the dependency has applied the change.
 func (r *TerraformReconciler) checkDependencyCaughtUp(ctx context.Context, tDep *infrav1.Terraform, dependencyName types.NamespacedName) error {
+	// A drift-detection-only dependency never plans or applies, so it never
+	// records a revision to compare: being Ready is all it can offer.
+	if tDep.Spec.ApprovePlan == infrav1.ApprovePlanDisableValue {
+		return nil
+	}
+
 	depSource, err := r.resolveSource(ctx, tDep)
 	if err != nil {
 		// Not wrapped: a dependency whose own source cannot be read is a

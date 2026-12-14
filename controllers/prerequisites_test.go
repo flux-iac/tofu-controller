@@ -64,11 +64,17 @@ func TestDependsOnDifferentSourceWaitsForDependencyToCatchUp(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		approvePlan string
 		depSource   func(srv *httptest.Server) client.Object
 		lastApplied string
 		lastPlanned string
 		wantErr     string
 	}{
+		{
+			name:        "drift-detection-only dependency is not compared with its source",
+			approvePlan: infrav1.ApprovePlanDisableValue,
+			depSource:   func(srv *httptest.Server) client.Object { return dependencySource(srv, newRevision) },
+		},
 		{
 			name:        "dependency applied the current artifact of its source",
 			depSource:   func(srv *httptest.Server) client.Object { return dependencySource(srv, newRevision) },
@@ -113,6 +119,9 @@ func TestDependsOnDifferentSourceWaitsForDependencyToCatchUp(t *testing.T) {
 
 			dep := fakeTerraform("dep")
 			dep.Spec.SourceRef.Name = "dep-source"
+			if tt.approvePlan != "" {
+				dep.Spec.ApprovePlan = tt.approvePlan
+			}
 			dep.Status.ObservedGeneration = dep.Generation
 			dep.Status.LastAppliedRevision = tt.lastApplied
 			dep.Status.LastPlannedRevision = tt.lastPlanned

@@ -27,6 +27,8 @@ A dependency is satisfied when it is `Ready` and has caught up with its source:
   `ArtifactGenerator`: when a commit changes both directories, the dependant waits until the
   dependency has reconciled its new artifact. For this to hold, the dependency's artifact must
   be updated before the dependant's, for example by listing it first in the `ArtifactGenerator`.
+  A dependency with `approvePlan: disable` only runs drift detection and never records a
+  revision, so for it being `Ready` is enough.
 
 First, create a `Terraform` object to provision the S3 bucket, name it `aws-s3-bucket`.
 The S3 bucket is provisioned by the Terraform module `aws_s3_bucket` in the OCI image `aws-package`.
