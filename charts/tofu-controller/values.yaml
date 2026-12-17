@@ -31,7 +31,7 @@ image:
   pullPolicy: IfNotPresent
   # -- Overrides the image tag whose default is the chart appVersion.
   # @default -- `.Chart.AppVersion`
-  tag: "v0.16.5"
+  tag: "v0.17.0"
 # -- Controller image pull secret
 imagePullSecrets: []
 # -- Resource limits and requests
@@ -120,6 +120,10 @@ quotaRetryDelay: 5s
 # -- Argument for `--quota-retry-jitter-factor` (Controller).
 #  Jitter factor applied to quota retry delay (e.g. 0.4 means up to 40% added to the base delay).
 quotaRetryJitterFactor: "0.4"
+featureGates:
+  # -- Argument for `--feature-gates=ExternalArtifact=...` (Controller).
+  #  Allow `ExternalArtifact` as a Terraform source. Requires Flux 2.7 or higher, whose `ExternalArtifact` CRD must be installed.
+  externalArtifact: false
 # -- Grace period for controller pod termination.
 #  Argument for `--graceful-shutdown-timeout` (Controller) is (terminationGracePeriodSeconds - 10) or 0, whichever is higher.
 #  Graceful shutdown will wait for active runners to finish without starting new ones.
@@ -135,7 +139,7 @@ runner:
     repository: ghcr.io/flux-iac/tf-runner
     # -- Runner image tag
     # @default -- `.Chart.AppVersion`
-    tag: "v0.16.5"
+    tag: "v0.17.0"
   grpc:
     # -- Maximum GRPC message size (Controller)
     maxMessageSize: 4
@@ -151,6 +155,10 @@ runner:
     # -- List of namespaces that the runner may run within (in addition to namespace of the controller itself)
     allowedNamespaces:
       - flux-system
+    # -- If `true`, bind `tf-runner-role` to the runner service account with a RoleBinding in each allowed namespace
+    # instead of one ClusterRoleBinding, so a runner can only access Secrets, ConfigMaps and Leases in its own namespace.
+    # A Terraform resource whose `cliConfigSecretRef` points to a Secret in another namespace will fail to reconcile.
+    namespacedRoleBindings: false
 # EKS-specific configurations
 # -- Create an AWS EKS Security Group Policy with the supplied Security Group IDs [See](https://docs.aws.amazon.com/eks/latest/userguide/security-groups-for-pods.html#deploy-securitygrouppolicy)
 eksSecurityGroupPolicy:

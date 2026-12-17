@@ -14,6 +14,7 @@ Package v1alpha2 contains API Schema definitions for the infra v1alpha2 API grou
 ### Resource Types
 - [Terraform](#terraform)
 
+
 ### BackendConfigSpec
 
 BackendConfigSpec is for specifying configuration for Terraform's Kubernetes backend
@@ -52,6 +53,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enablePathScope` _boolean_ | EnablePathScope specifies if the Branch Planner should or shouldn't check<br />if a Pull Request has changes under `.spec.path`. If enabled extra<br />resources will be created only if there are any changes in terraform files. |  | Optional: \{\} <br /> |
+| `baseBranch` _string_ | BaseBranch restricts branch planning to Pull Requests targeting this branch.<br />Defaults to the branch tracked by the source GitRepository (`.spec.ref.branch`,<br />or `.spec.ref.name` of the form `refs/heads/<branch>`). If unset and the source<br />does not track a branch (tag, semver or commit-only), no Pull Requests are planned. |  | Optional: \{\} <br /> |
 
 
 ### CloudSpec
@@ -89,7 +91,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiVersion` _string_ | API version of the referent. |  | Optional: \{\} <br /> |
-| `kind` _string_ | Kind of the referent. |  | Enum: [GitRepository Bucket OCIRepository] <br />Required: \{\} <br /> |
+| `kind` _string_ | Kind of the referent. |  | Enum: [GitRepository Bucket OCIRepository ExternalArtifact] <br />Required: \{\} <br /> |
 | `name` _string_ | Name of the referent. |  | Required: \{\} <br /> |
 | `namespace` _string_ | Namespace of the referent, defaults to the namespace of the Kubernetes resource object that contains the reference. |  | Optional: \{\} <br /> |
 
@@ -264,6 +266,7 @@ _Appears in:_
 | `nodeSelector` _object (keys:string, values:string)_ | Set the NodeSelector for the Runner Pod |  | Optional: \{\} <br /> |
 | `affinity` _[Affinity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#affinity-v1-core)_ | Set the Affinity for the Runner Pod |  | Optional: \{\} <br /> |
 | `tolerations` _[Toleration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#toleration-v1-core) array_ | Set the Tolerations for the Runner Pod |  | Optional: \{\} <br /> |
+| `topologySpreadConstraints` _[TopologySpreadConstraint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#topologyspreadconstraint-v1-core) array_ | Set the TopologySpreadConstraints for the Runner Pod |  | Optional: \{\} <br /> |
 | `volumeMounts` _[VolumeMount](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#volumemount-v1-core) array_ | Set Volume Mounts for the Runner Pod |  | Optional: \{\} <br /> |
 | `volumes` _[Volume](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#volume-v1-core) array_ | Set Volumes for the Runner Pod |  | Optional: \{\} <br /> |
 | `initContainers` _[Container](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.32/#container-v1-core) array_ | Set up Init Containers for the Runner |  | Optional: \{\} <br /> |

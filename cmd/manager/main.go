@@ -29,6 +29,7 @@ import (
 	"github.com/fluxcd/pkg/runtime/client"
 	runtimeCtrl "github.com/fluxcd/pkg/runtime/controller"
 	"github.com/fluxcd/pkg/runtime/events"
+	"github.com/fluxcd/pkg/runtime/features"
 	"github.com/fluxcd/pkg/runtime/leaderelection"
 	"github.com/fluxcd/pkg/runtime/logger"
 	"github.com/fluxcd/pkg/runtime/metrics"
@@ -53,7 +54,12 @@ import (
 	//+kubebuilder:scaffold:imports
 )
 
-const controllerName = "tf-controller"
+const (
+	controllerName = "tf-controller"
+
+	// featureGateExternalArtifact enables ExternalArtifact as a sourceRef kind; it requires Flux 2.7+.
+	featureGateExternalArtifact = "ExternalArtifact"
+)
 
 var (
 	scheme   = runtime.NewScheme()
@@ -92,6 +98,7 @@ func main() {
 		runnerGRPCPort            int
 		runnerCreationTimeout     time.Duration
 		runnerRPCTimeout          time.Duration
+		runnerUnreachableTimeout  time.Duration
 		runnerGRPCMaxMessageSize  int
 		allowBreakTheGlass        bool
 		clusterDomain             string
@@ -103,6 +110,7 @@ func main() {
 		quotaRetryEnabled         bool
 		quotaRetryDelay           time.Duration
 		quotaRetryJitterFactor    float64
+		featureGates              features.FeatureGates
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-addr", ":8080", "The address the metric endpoint binds to.")
@@ -121,8 +129,16 @@ func main() {
 	flag.DurationVar(&runnerCreationTimeout, "runner-creation-timeout", 120*time.Second, "Timeout for creating a runner pod.")
 	flag.DurationVar(&runnerRPCTimeout, "runner-rpc-timeout", 30*time.Minute,
 		"Maximum duration for the batch of runner RPCs that set up Terraform (upload, "+
-			"backend config, init, workspace select). Bounds the reconcile so a runner pod "+
+			"backend config, init, workspace select), and for finalizing the runner's secrets on "+
+			"deletion. Bounds the reconcile so a runner pod "+
 			"that dies mid-RPC surfaces as an error and requeues instead of hanging forever.")
+	flag.DurationVar(&runnerUnreachableTimeout, "runner-unreachable-timeout", 5*time.Minute,
+		"Cancel a runner RPC once the connection to a runner that was reachable has not been "+
+			"ready for this long, so a runner pod that dies mid-plan or mid-apply surfaces as an "+
+			"error and requeues instead of hanging forever. Healthy long-running plans and applies "+
+			"keep the connection ready and are not affected, and waiting for a runner that is still "+
+			"starting is not counted. Set to 0 to disable, which also turns off the keepalive "+
+			"pings that notice a runner whose node vanished without closing the connection.")
 	flag.IntVar(&runnerGRPCMaxMessageSize, "runner-grpc-max-message-size", 4, "The maximum message size for gRPC connections in MiB.")
 	flag.BoolVar(&allowBreakTheGlass, "allow-break-the-glass", false, "Allow break the glass mode.")
 	flag.StringVar(&clusterDomain, "cluster-domain", "cluster.local", "The cluster domain used by the cluster.")
@@ -144,6 +160,7 @@ func main() {
 	leaderElectionOptions.BindFlags(flag.CommandLine)
 	// this adds the flag `--no-cross-namespace-refs`, for backward-compatibility of deployments that use that Flux-like flag.
 	aclOptions.BindFlags(flag.CommandLine)
+	featureGates.BindFlags(flag.CommandLine)
 	// this flag exists so that the default is to _disallow_ cross-namespace refs. If supplied, it'll override `--no-cross-namespace-refs`; in other words, you can supply `--allow-cross-namespace-refs` with or without a value, and it will be observed.
 	flag.BoolVar(&allowCrossNamespaceRefs, "allow-cross-namespace-refs", false,
 		"Enable following cross-namespace references. Overrides --no-cross-namespace-refs")
@@ -151,6 +168,16 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(logger.NewLogger(logOptions))
+
+	if err := featureGates.WithLogger(setupLog).SupportedFeatures(map[string]bool{featureGateExternalArtifact: false}, nil); err != nil {
+		setupLog.Error(err, "unable to load feature gates")
+		os.Exit(1)
+	}
+	enableExternalArtifact, err := features.Enabled(featureGateExternalArtifact)
+	if err != nil {
+		setupLog.Error(err, "unable to read feature gate", "feature", featureGateExternalArtifact)
+		os.Exit(1)
+	}
 
 	runtimeNamespace := os.Getenv("RUNTIME_NAMESPACE")
 
@@ -191,8 +218,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	var eventRecorder *events.Recorder
-	if eventRecorder, err = events.NewRecorder(mgr, ctrl.Log, eventsAddr, controllerName); err != nil {
+	var eventRecorder events.Recorder
+	if eventRecorder, err = events.NewRecorder(ctrl.Log, eventsAddr, controllerName, events.WithManager(mgr)); err != nil {
 		setupLog.Error(err, "unable to create event recorder")
 		os.Exit(1)
 	}
@@ -259,6 +286,7 @@ func main() {
 		RunnerGRPCPort:            runnerGRPCPort,
 		RunnerCreationTimeout:     runnerCreationTimeout,
 		RunnerRPCTimeout:          runnerRPCTimeout,
+		RunnerUnreachableTimeout:  runnerUnreachableTimeout,
 		RunnerGRPCMaxMessageSize:  runnerGRPCMaxMessageSize,
 		AllowBreakTheGlass:        allowBreakTheGlass,
 		ClusterDomain:             clusterDomain,
@@ -267,18 +295,22 @@ func main() {
 		Clientset:                 clientset,
 		FieldManager:              "tf-controller",
 		ShutdownTimeout:           gracefulShutdownTimeout,
+		EnableExternalArtifact:    enableExternalArtifact,
 		QuotaRetryEnabled:         quotaRetryEnabled,
 		QuotaRetryDelay:           quotaRetryDelay,
 		QuotaRetryJitterFactor:    quotaRetryJitterFactor,
 	}
 
-	if err = reconciler.SetupWithManager(mgr, concurrent, httpRetry); err != nil {
+	if err = reconciler.SetupWithManager(signalHandlerContext, mgr, concurrent, httpRetry); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Terraform")
 		os.Exit(1)
 	}
 	//+kubebuilder:scaffold:builder
 
 	if os.Getenv("INSECURE_LOCAL_RUNNER") == "1" {
+		if concurrent > 1 {
+			setupLog.Info("in-process runner serves one Terraform object at a time; set --concurrent=1", "concurrent", concurrent)
+		}
 		runnerServer := &runner.TerraformRunnerServer{
 			Client: mgr.GetClient(),
 			Scheme: mgr.GetScheme(),

@@ -18,7 +18,7 @@ type CrossNamespaceSourceReference struct {
 	APIVersion string `json:"apiVersion,omitempty"`
 
 	// Kind of the referent.
-	// +kubebuilder:validation:Enum=GitRepository;Bucket;OCIRepository
+	// +kubebuilder:validation:Enum=GitRepository;Bucket;OCIRepository;ExternalArtifact
 	// +required
 	Kind string `json:"kind"`
 
@@ -190,6 +190,10 @@ type RunnerPodSpec struct {
 	// Set the Tolerations for the Runner Pod
 	// +optional
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// Set the TopologySpreadConstraints for the Runner Pod
+	// +optional
+	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
 
 	// Set Volume Mounts for the Runner Pod
 	// +optional

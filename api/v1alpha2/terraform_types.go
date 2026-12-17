@@ -41,12 +41,13 @@ const (
 	CACertSecretName = "tf-controller.tls"
 	// RunnerTLSSecretName is the name of the secret containing a TLS cert that will be written to
 	// the namespace in which a terraform runner is created
-	RunnerTLSSecretName     = "terraform-runner.tls"
-	RunnerLabel             = "infra.contrib.fluxcd.io/terraform"
-	GitRepositoryIndexKey   = ".metadata.gitRepository"
-	BucketIndexKey          = ".metadata.bucket"
-	OCIRepositoryIndexKey   = ".metadata.ociRepository"
-	BreakTheGlassAnnotation = "break-the-glass.tf-controller/requestedAt"
+	RunnerTLSSecretName      = "terraform-runner.tls"
+	RunnerLabel              = "infra.contrib.fluxcd.io/terraform"
+	GitRepositoryIndexKey    = ".metadata.gitRepository"
+	BucketIndexKey           = ".metadata.bucket"
+	OCIRepositoryIndexKey    = ".metadata.ociRepository"
+	ExternalArtifactIndexKey = ".metadata.externalArtifact"
+	BreakTheGlassAnnotation  = "break-the-glass.tf-controller/requestedAt"
 )
 
 type ReadInputsFromSecretSpec struct {
@@ -305,6 +306,13 @@ type BranchPlanner struct {
 	// resources will be created only if there are any changes in terraform files.
 	// +optional
 	EnablePathScope bool `json:"enablePathScope"`
+
+	// BaseBranch restricts branch planning to Pull Requests targeting this branch.
+	// Defaults to the branch tracked by the source GitRepository (`.spec.ref.branch`,
+	// or `.spec.ref.name` of the form `refs/heads/<branch>`). If unset and the source
+	// does not track a branch (tag, semver or commit-only), no Pull Requests are planned.
+	// +optional
+	BaseBranch string `json:"baseBranch,omitempty"`
 }
 
 type Remediation struct {
@@ -641,8 +649,8 @@ func TerraformOutputsAvailable(terraform *Terraform, availableOutputs []string, 
 }
 
 func TerraformOutputsWritten(terraform *Terraform, revision string, message string) *Terraform {
-	conditions.MarkTrue(terraform, ConditionTypeOutput, "TerraformOutputsWritten", "%s", trimString(message, MaxConditionMessageLength))
-	SetTerraformReadiness(terraform, metav1.ConditionTrue, "TerraformOutputsWritten", message+": "+revision, revision)
+	conditions.MarkTrue(terraform, ConditionTypeOutput, OutputsWrittenReason, "%s", trimString(message, MaxConditionMessageLength))
+	SetTerraformReadiness(terraform, metav1.ConditionTrue, OutputsWrittenReason, message+": "+revision, revision)
 	return terraform
 }
 

@@ -2,6 +2,88 @@
 
 All notable changes of this project are documented in this file.
 
+## v0.17.0
+
+**Release date:** 2026-11-16
+
+## ⚠️ Breaking changes — read before upgrading
+
+**v1alpha1 API removed ([#1941](https://github.com/flux-iac/tofu-controller/pull/1941)).** The Terraform CRD now only defines `v1alpha2`.
+Complete the steps in [Removal of the v1alpha1 API](docs/use-tf-controller/upgrade-tf-controller.md#removal-of-the-v1alpha1-api) **before** upgrading:
+- Move any manifest still using `infra.contrib.fluxcd.io/v1alpha1` to `v1alpha2`.
+- Reset stale `v1alpha1` managedFields, or server-side apply will fail on those objects.
+- Clear `v1alpha1` from the CRD's `status.storedVersions`, or the CRD update will be rejected.
+- If your HelmRelease uses a floating range such as `>=0.16.6`, pin it to `0.16.x` until these steps are done.
+- Go importers: `github.com/flux-iac/tofu-controller/api/v1alpha1` no longer exists.
+
+**Runner and controller must run the same version ([#1917](https://github.com/flux-iac/tofu-controller/pull/1917)).** The gRPC contract between them has changed.
+Custom runner images built on an older `tf-runner` base image must be rebuilt from v0.17.0.
+
+**Error messages no longer start with `rpc error: code = … desc =` ([#1917](https://github.com/flux-iac/tofu-controller/pull/1917)).**
+Alerts, dashboards or scripts that match the full message text in conditions or events need updating.
+
+## Behaviour changes
+
+From [#1913](https://github.com/flux-iac/tofu-controller/pull/1913):
+- **Deleting a suspended Terraform no longer runs destroy**, even with `destroyResourcesOnDeletion: true`. Resources are left in place and a `DestroySkipped` event is emitted.
+- **Ready now waits for health checks when `writeOutputsToSecret` is set.** A failed health check sets Ready False with `HealthChecksFailed`. Previously Ready could go True before the checks ran, so `dependsOn` dependants could start too early.
+- **Drift no longer counts as a reconciliation failure.** It can't trigger `RetryLimitReached` any more.
+- **A denied cross-namespace `dependsOn` is now Stalled** with `AccessDenied`.
+- **Plan approvals by ID prefix now apply**, as the docs describe.
+- **New or changed condition and event reasons:** `RunnerFailed`, `FinalizeSecretsFailed`, `DestroySkipped` and `HealthChecksFailed`. The success event for written outputs is now `TerraformOutputsWritten`; it used to be `OutputsWritingFailed`. Check any alerts keyed on these.
+
+From [#1917](https://github.com/flux-iac/tofu-controller/pull/1917):
+- **Secret values are no longer written to runner logs, conditions or events.** This covers `SetEnv`, bad secret inputs and `var.x is "<value>"` diagnostics.
+- **`forceUnlock: auto` no longer gets stuck** when the lock is already gone.
+- **The runner exits promptly on SIGTERM.** A cancelled apply now gets the full `runnerTerminationGracePeriodSeconds` instead of a hard 60s.
+- **`DISABLE_TF_LOGS=1` now also silences** stderr from Init and Plan.
+
+## What's Changed
+* refactor: restructure the Terraform reconciler by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1913
+* refactor: restructure the runner by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1917
+* fix: recover from runner pods that fail or cannot start by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1921
+* feat(tfctl): add --all flag to 'reconcile' command for bulk reconciliation by @cschindlbeck in https://github.com/flux-iac/tofu-controller/pull/1744
+* fix: stop a pass hanging on a runner that never started by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1923
+* feat: support ExternalArtifact as a Terraform source by @agentydragon in https://github.com/flux-iac/tofu-controller/pull/1901
+* chore(deps): bump golang.org/x/net to v0.62.0 by @adonispd in https://github.com/flux-iac/tofu-controller/pull/1938
+* feat: add topologySpreadConstraints to runner pods by @adonispd in https://github.com/flux-iac/tofu-controller/pull/1936
+* chore(deps): bump the go-minor group across 3 directories with 12 updates by @dependabot[bot] in https://github.com/flux-iac/tofu-controller/pull/1932
+* chore(deps): bump the go-patch group across 3 directories with 14 updates by @dependabot[bot] in https://github.com/flux-iac/tofu-controller/pull/1933
+* chore(deps): bump the gh-minor group across 1 directory with 16 updates by @dependabot[bot] in https://github.com/flux-iac/tofu-controller/pull/1942
+* chore(deps): bump the gh-patch group across 1 directory with 3 updates by @dependabot[bot] in https://github.com/flux-iac/tofu-controller/pull/1931
+* Remove unused tf-runner.cache-encryption secret by @Wieneo in https://github.com/flux-iac/tofu-controller/pull/1944
+* feat!: remove the deprecated v1alpha1 Terraform API by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1941
+* feat(runner): Set controller instance ID in environment by @cgroschupp in https://github.com/flux-iac/tofu-controller/pull/1943
+
+## New Contributors
+* @Wieneo made their first contribution in https://github.com/flux-iac/tofu-controller/pull/1944
+
+## v0.16.6
+
+**Release date:** 2026-10-26
+
+## What's Changed
+* fix(deps): remove libcrypto3 pin by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1874
+* chore(deps): bump the go-patch group across 1 directory with 7 updates by @dependabot[bot] in https://github.com/flux-iac/tofu-controller/pull/1871
+* fix: list only open GitLab merge requests by @matteslip in https://github.com/flux-iac/tofu-controller/pull/1865
+* chore(deps): bump the go-minor group across 1 directory with 12 updates by @dependabot[bot] in https://github.com/flux-iac/tofu-controller/pull/1875
+* test: fix flakiness observed with the mTLS CA rotations by @mloiseleur in https://github.com/flux-iac/tofu-controller/pull/1891
+* chore(deps): bump go to 1.26.10 by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1909
+* fix(branch-planner): read branch planner token secret just in time by @isometry in https://github.com/flux-iac/tofu-controller/pull/1883
+* Make tfctl version work without Kubernetes by @ajavanma in https://github.com/flux-iac/tofu-controller/pull/1900
+* chore(deps): go minor bumps by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1910
+* fix(branch-planner): replace the PR source ref and only plan PRs targeting the tracked branch by @isometry in https://github.com/flux-iac/tofu-controller/pull/1908
+* fix(drift): Ignore data-source-only reads by @cgroschupp in https://github.com/flux-iac/tofu-controller/pull/1918
+* fix: cancel runner calls when the runner connection stays down by @kxxil01 in https://github.com/flux-iac/tofu-controller/pull/1907
+* feat(chart): optionally bind the runner role per namespace by @alexandermarston in https://github.com/flux-iac/tofu-controller/pull/1919
+
+## New Contributors
+* @matteslip made their first contribution in https://github.com/flux-iac/tofu-controller/pull/1865
+* @isometry made their first contribution in https://github.com/flux-iac/tofu-controller/pull/1883
+* @ajavanma made their first contribution in https://github.com/flux-iac/tofu-controller/pull/1900
+* @cgroschupp made their first contribution in https://github.com/flux-iac/tofu-controller/pull/1918
+* @kxxil01 made their first contribution in https://github.com/flux-iac/tofu-controller/pull/1907
+
 ## v0.16.5
 
 **Release date:** 2026-08-06
