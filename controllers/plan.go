@@ -70,7 +70,7 @@ func (r *TerraformReconciler) plan(ctx context.Context, s *runnerSession, terraf
 		if lock, ok := stateLockFrom(err); ok {
 			msg := fmt.Sprintf("Plan error: State locked with Lock Identifier %s", lock.Id)
 			r.Eventf(terraform, nil, corev1.EventTypeWarning, infrav1.TFExecPlanFailedReason, infrav1.ActionPlan.String(), "%s", msg)
-			infrav1.TerraformStateLocked(terraform, lock.Id, fmt.Sprintf("Terraform Locked with Lock Identifier: %s", lock.Id))
+			r.markPlanStateLocked(ctx, terraform, lock)
 		} else {
 			msg := fmt.Sprintf("Plan error: %s", err.Error())
 			r.Eventf(terraform, nil, corev1.EventTypeWarning, infrav1.TFExecPlanFailedReason, infrav1.ActionPlan.String(), "%s", msg)
