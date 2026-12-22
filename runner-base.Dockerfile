@@ -1,5 +1,5 @@
 # Build the manager binary
-ARG GO_VERSION=1.27.3
+ARG GO_VERSION=1.27.5
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS builder
 
 ARG BUILD_SHA
