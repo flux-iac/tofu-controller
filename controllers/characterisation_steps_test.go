@@ -3,6 +3,9 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	. "github.com/onsi/gomega"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -250,4 +254,83 @@ func Test_000430_health_fail(t *testing.T) {
 	})
 
 	s.assertGolden()
+}
+
+// Test_000433_health_checks_after_every_apply applies twice with a health check whose
+// endpoint is healthy for the first apply only. The check must run once per apply:
+// not on a reconcile that applies nothing, and again after the second apply. A failed
+// check keeps Ready False and is repeated until it passes.
+func Test_000433_health_checks_after_every_apply(t *testing.T) {
+	s := newScenario(t, "")
+	const tf = "char-000433-tf"
+	repo := s.gitRepo("char-000433-source", driftArtifact)
+
+	var healthy atomic.Bool
+	var requests atomic.Int32
+	healthy.Store(true)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		if !healthy.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(endpoint.Close)
+
+	s.cleanupDriftState(tf)
+	s.step("apply")
+	s.terraform(tf, driftSpec(t, tf, repo.Name, "approvePlan: auto\n", fmt.Sprintf(`healthChecks:
+- name: endpoint
+  type: http
+  url: %s
+  timeout: 5s
+`, endpoint.URL), "20s"))
+	s.settle("HealthCheck True", func(p projection) bool {
+		return conditionOf(p, infrav1.ConditionTypeHealthCheck).Status == metav1.ConditionTrue
+	})
+	s.g.Expect(requests.Load()).To(Equal(int32(1)))
+
+	s.step("no change")
+	s.requestReconcile("char-000433-no-change")
+	s.settle("Ready True NoDrift", func(p projection) bool {
+		return readyIs(p, metav1.ConditionTrue, infrav1.NoDriftReason)
+	})
+	s.g.Expect(requests.Load()).To(Equal(int32(1)), "a reconcile that applies nothing must not run the checks")
+
+	s.step("second apply")
+	healthy.Store(false)
+	s.patch(func(o *infrav1.Terraform) {
+		for i := range o.Spec.Vars {
+			if o.Spec.Vars[i].Name == "config_name" {
+				o.Spec.Vars[i].Value = &apiextensionsv1.JSON{Raw: []byte(`"cm-char-000433-second"`)}
+			}
+		}
+	})
+	s.t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), driftConfigMap("char-000433-second")) })
+	generation := s.get().Generation
+	s.settle("second apply done", func(p projection) bool {
+		return appliedOK(p) && p.ObservedGeneration == generation &&
+			conditionOf(p, meta.ReadyCondition).Status != metav1.ConditionUnknown
+	})
+	s.g.Expect(k8sClient.Get(t.Context(), client.ObjectKeyFromObject(driftConfigMap("char-000433-second")), &corev1.ConfigMap{})).To(Succeed())
+
+	last := s.current().Timeline[len(s.current().Timeline)-1]
+	s.g.Expect(conditionOf(last, meta.ReadyCondition).Reason).To(Equal(infrav1.HealthChecksFailedReason))
+	s.g.Expect(conditionOf(last, infrav1.ConditionTypeHealthCheck).Status).To(Equal(metav1.ConditionFalse))
+	s.g.Expect(requests.Load()).To(Equal(int32(2)), "the second apply must run the checks again")
+
+	s.step("still failing")
+	s.requestReconcile("char-000433-still-failing")
+	s.settle("request handled, Ready False HealthChecksFailed", func(p projection) bool {
+		return p.LastHandledReconcileAt == "char-000433-still-failing" &&
+			readyIs(p, metav1.ConditionFalse, infrav1.HealthChecksFailedReason)
+	})
+
+	s.step("endpoint recovers")
+	healthy.Store(true)
+	s.requestReconcile("char-000433-recovered")
+	s.settle("request handled, HealthCheck True, Ready True", func(p projection) bool {
+		return p.LastHandledReconcileAt == "char-000433-recovered" &&
+			conditionOf(p, infrav1.ConditionTypeHealthCheck).Status == metav1.ConditionTrue &&
+			conditionOf(p, meta.ReadyCondition).Status == metav1.ConditionTrue
+	})
 }
