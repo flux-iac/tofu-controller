@@ -82,7 +82,8 @@ func (r *TerraformReconciler) reconcileDelete(ctx context.Context, patcher *patc
 }
 
 // finalize runs the runner side of a deletion: destroy when
-// destroy is true (setup, destroy plan, apply unless there is nothing to
+// destroy is true (setup, then a break-the-glass session if one is requested,
+// else destroy plan, apply unless there is nothing to
 // destroy), finalize the runner's secrets, and remove the dependant and own
 // finalizers. On error it patches status before returning.
 func (r *TerraformReconciler) finalize(ctx context.Context, s *runnerSession, obj *infrav1.Terraform, src sourcev1.Source, destroy bool) (result ctrl.Result, retErr error) {
@@ -104,6 +105,12 @@ func (r *TerraformReconciler) finalize(ctx context.Context, s *runnerSession, ob
 		defer s.cleanupDir(ctx)
 		if err := r.setup(ctx, s, obj, src); err != nil {
 			return ctrl.Result{}, err
+		}
+
+		// A break-the-glass request replaces the destroy, as it replaces the
+		// rest of a normal pass (see reconcileNormal).
+		if breakGlassRequested(obj) {
+			return ctrl.Result{}, r.breakGlass(ctx, s, obj)
 		}
 
 		// This will create the "destroy" plan because deletion timestamp is set.
