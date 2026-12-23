@@ -124,6 +124,45 @@ func TestReconcileDeleteSuspendedSkipsDestroy(t *testing.T) {
 	g.Expect(recorded[0]).To(ContainSubstring(infrav1.DestroySkippedReason))
 }
 
+// TestReconcileDeleteBreakGlassNotAllowedBlocksDestroy checks that a destroying
+// deletion honours spec.breakTheGlass: not allowed, it stops before the destroy plan.
+func TestReconcileDeleteBreakGlassNotAllowedBlocksDestroy(t *testing.T) {
+	g := NewWithT(t)
+	src := helloWorldSource(newArtifactServer(t))
+	obj := fakeTerraform("delete-break-glass-not-allowed")
+	obj.Spec.DestroyResourcesOnDeletion = true
+	obj.Spec.BreakTheGlass = true
+	f := newDeleteFixture(t, obj, src)
+
+	_, err := f.reconcile(t, obj)
+	g.Expect(err).To(MatchError(ContainSubstring("break the glass is not allowed")))
+	g.Expect(f.fr.Calls()).NotTo(ContainElement("Plan"))
+	g.Expect(f.fr.Calls()).NotTo(ContainElement("FinalizeSecrets"))
+	g.Expect(f.gone(t, obj)).To(BeFalse())
+	g.Expect(stored(t, f.c, obj).Finalizers).To(ContainElement(infrav1.TerraformFinalizer))
+}
+
+// TestReconcileDeleteBreakGlassSessionBeforeDestroy checks that, when allowed, the
+// annotation starts a session instead of the destroy plan (done-check fails to end it).
+func TestReconcileDeleteBreakGlassSessionBeforeDestroy(t *testing.T) {
+	g := NewWithT(t)
+	src := helloWorldSource(newArtifactServer(t))
+	obj := fakeTerraform("delete-break-glass-session")
+	obj.Spec.DestroyResourcesOnDeletion = true
+	obj.Annotations = map[string]string{infrav1.BreakTheGlassAnnotation: "now"}
+	f := newDeleteFixture(t, obj, src)
+	f.r.AllowBreakTheGlass = true
+	f.fr.errs["HasBreakTheGlassSessionDone"] = errors.New("runner went away")
+
+	_, err := f.reconcile(t, obj)
+	g.Expect(err).To(HaveOccurred())
+	g.Expect(f.fr.Calls()).To(ContainElements("StartBreakTheGlassSession", "HasBreakTheGlassSessionDone"))
+	g.Expect(f.fr.Calls()).NotTo(ContainElement("Plan"))
+	g.Expect(f.fr.Calls()).NotTo(ContainElement("FinalizeSecrets"))
+	g.Expect(f.gone(t, obj)).To(BeFalse())
+	g.Expect(stored(t, f.c, obj).Finalizers).To(ContainElement(infrav1.TerraformFinalizer))
+}
+
 // TestReconcileDeleteWithoutSourceSkipsDestroyWhenNotRequested checks that
 // without destroyResourcesOnDeletion a missing source does not block
 // deletion, and the runner session carries no source revision.
