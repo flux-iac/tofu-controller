@@ -20,8 +20,8 @@ github.com/fluxcd/pkg/apis/meta v1.40.0 h1:6yJXDA01a4kMyZCkDGpwua3zlCQD77/S541iV
 github.com/fluxcd/pkg/apis/meta v1.40.0/go.mod h1:LQYLG/C4ZQM4pKptD6RqdawCCd+urn+unLdGI6jiH60=
 github.com/fluxcd/pkg/runtime v0.124.0 h1:jJGqiWV4n/6RLJugqI247UPRgFIb8qAkiTY/AkbF2Gs=
 github.com/fluxcd/pkg/runtime v0.124.0/go.mod h1:N1IQRUq7z5qcbwlrQ2EwNx+cputmvQHEHz1SITeA9CY=
-github.com/fluxcd/source-controller/api v1.10.1 h1:DqqIctqpgyZvPCjpJUFwWjUM063Y5xblsLqxmxQxcac=
-github.com/fluxcd/source-controller/api v1.10.1/go.mod h1:ar4cOwOZ9aMei+7eChKuJFJmnN1Mm5LOTZ9q46Yp4c0=
+github.com/fluxcd/source-controller/api v1.10.3 h1:k92Mzip9LgNvKgtBp2VHlg6wSYA3NWlr64wYvgZowSw=
+github.com/fluxcd/source-controller/api v1.10.3/go.mod h1:ar4cOwOZ9aMei+7eChKuJFJmnN1Mm5LOTZ9q46Yp4c0=
 github.com/fxamacker/cbor/v2 v2.9.3 h1:oQBnFATpNdY8gJHTndDDv5Xl4QqNaz51G5LLEPhng3Q=
 github.com/fxamacker/cbor/v2 v2.9.3/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
