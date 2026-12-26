@@ -50,7 +50,14 @@ func (r *TerraformReconciler) reconcileNormal(ctx context.Context, s *runnerSess
 		switch {
 		case err == nil:
 			// No drift: refresh outputs only if the outputs secret may be out of date.
-			return r.refreshOutputsIfDrifted(ctx, s, obj)
+			if err := r.refreshOutputsIfDrifted(ctx, s, obj); err != nil {
+				return err
+			}
+			// Health checks that failed after the last apply must still pass.
+			if r.shouldDoHealthChecks(obj) {
+				return r.doHealthChecks(ctx, s, obj)
+			}
+			return nil
 		case !errors.Is(err, errDriftDetected):
 			return err
 		case !r.forceOrAutoApply(obj):

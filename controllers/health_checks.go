@@ -27,6 +27,11 @@ func (r *TerraformReconciler) shouldDoHealthChecks(terraform *infrav1.Terraform)
 		return false
 	}
 
+	// a destroy leaves nothing to check
+	if terraform.Spec.Destroy {
+		return false
+	}
+
 	var applyCondition metav1.Condition
 	var hcCondition metav1.Condition
 	for _, c := range terraform.Status.Conditions {
