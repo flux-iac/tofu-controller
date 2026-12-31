@@ -134,6 +134,41 @@ func ctyValueToGoValue(ctyValue cty.Value) (any, error) {
 	return nil, fmt.Errorf("unsupported type: %s", ctyValue.Type().FriendlyName())
 }
 
+func decodeSecretValue(secret *v1.Secret, key string) (cty.Value, bool, error) {
+	typeInfo, exist := secret.Data[key+typeinfo.Suffix]
+	if !exist {
+		return cty.NilVal, false, nil
+	}
+
+	ct, err := json.UnmarshalType(typeInfo)
+	if err != nil {
+		return cty.NilVal, false, err
+	}
+
+	// The decode error can quote part of the value, so it is not passed on.
+	cv, err := json.Unmarshal(secret.Data[key], ct)
+	if err != nil {
+		return cty.NilVal, false, &InvalidInputError{Err: fmt.Errorf("secret %s key %q: value does not match its declared type", secret.Name, key)}
+	}
+
+	return cv, true, nil
+}
+
+func encodeSecretVar(secret *v1.Secret, key string) (*apiextensionsv1.JSON, error) {
+	cv, typed, err := decodeSecretValue(secret, key)
+	if err != nil {
+		return nil, err
+	}
+	if !typed {
+		return utils.JSONEncodeBytes(secret.Data[key])
+	}
+	raw, err := json.SimpleJSONValue{Value: cv}.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	return &apiextensionsv1.JSON{Raw: raw}, nil
+}
+
 func convertSecretDataToInputs(secret *v1.Secret) (map[string]any, error) {
 	var keys []string
 	for k := range secret.Data {
@@ -145,21 +180,11 @@ func convertSecretDataToInputs(secret *v1.Secret) (map[string]any, error) {
 
 	data := map[string]any{}
 	for _, key := range keys {
-		typeInfo, exist := secret.Data[key+typeinfo.Suffix]
-		if exist {
-			raw := secret.Data[key]
-			ct, err := json.UnmarshalType(typeInfo)
-			if err != nil {
-				return nil, err
-			}
-
-			// The decode error can quote part of the value, so it is not
-			// passed on.
-			cv, err := json.Unmarshal(raw, ct)
-			if err != nil {
-				return nil, &InvalidInputError{Err: fmt.Errorf("secret %s key %q: value does not match its declared type", secret.Name, key)}
-			}
-
+		cv, typed, err := decodeSecretValue(secret, key)
+		if err != nil {
+			return nil, err
+		}
+		if typed {
 			result, err := ctyValueToGoValue(cv)
 			if err != nil {
 				return nil, err
@@ -258,8 +283,11 @@ func (r *TerraformRunnerServer) GenerateVarsForTF(ctx context.Context, req *Gene
 			}
 			// if VarsKeys is null, use all
 			if vf.VarsKeys == nil {
-				for key, val := range s.Data {
-					vars[key], err = utils.JSONEncodeBytes(val)
+				for key := range s.Data {
+					if strings.HasSuffix(key, typeinfo.Suffix) {
+						continue
+					}
+					vars[key], err = encodeSecretVar(&s, key)
 					if err != nil {
 						return nil, fmt.Errorf("failed to encode key %s with error: %w", key, err)
 					}
@@ -271,7 +299,7 @@ func (r *TerraformRunnerServer) GenerateVarsForTF(ctx context.Context, req *Gene
 						return nil, err
 					}
 
-					vars[newKey], err = utils.JSONEncodeBytes(s.Data[oldKey])
+					vars[newKey], err = encodeSecretVar(&s, oldKey)
 					if err != nil {
 						return nil, fmt.Errorf("failed to encode key %q with error: %w", pattern, err)
 					}
