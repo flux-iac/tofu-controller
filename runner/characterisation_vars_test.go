@@ -318,29 +318,27 @@ func TestCharacterisation_SecretBadTypeDoesNotLogValue(t *testing.T) {
 			tf.Spec.VarsFrom = []infrav1.VarsReference{{Kind: "Secret", Name: "in", VarsKeys: []string{"pw:out"}}}
 		},
 	}
-	cases := map[string]struct {
-		data     map[string]string
-		wantCode codes.Code
-	}{
-		"type does not parse":           {data: map[string]string{"pw": "hunter2", "pw__type": `not a type`}, wantCode: codes.Internal},
-		"value does not match type":     {data: map[string]string{"pw": `"hunter2"`, "pw__type": `"number"`}, wantCode: codes.InvalidArgument},
-		"unquoted string":               {data: map[string]string{"pw": "hunter2", "pw__type": `"string"`}, wantCode: codes.InvalidArgument},
-		"object with an unexpected key": {data: map[string]string{"pw": `{"hunter2":"x"}`, "pw__type": `["object",{"a":"string"}]`}, wantCode: codes.InvalidArgument},
+	cases := map[string]map[string]string{
+		"type does not parse":           {"pw": "hunter2", "pw__type": "hunter2"},
+		"unknown type name":             {"pw": "x", "pw__type": `"hunter2"`},
+		"value does not match type":     {"pw": `"hunter2"`, "pw__type": `"number"`},
+		"unquoted string":               {"pw": "hunter2", "pw__type": `"string"`},
+		"object with an unexpected key": {"pw": `{"hunter2":"x"}`, "pw__type": `["object",{"a":"string"}]`},
 	}
 	for consumer, configure := range consumers {
-		for name, tc := range cases {
+		for name, data := range cases {
 			t.Run(consumer+"/"+name, func(t *testing.T) {
 				g := NewWithT(t)
 				tf := newTerraform("app")
 				configure(tf)
-				h := newHarness(t, secret("in", tc.data))
+				h := newHarness(t, secret("in", data))
 				wd := t.TempDir()
 				id := h.newSession(t, tf, newStubTerraform(t).Path(), wd)
 
 				_, err := h.Client.GenerateVarsForTF(t.Context(), &runner.GenerateVarsForTFRequest{TfInstance: id, WorkingDir: wd})
 
 				g.Expect(err).To(HaveOccurred())
-				g.Expect(status.Code(err)).To(Equal(tc.wantCode))
+				g.Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 				for _, text := range []string{status.Convert(err).Message(), h.Logs.String()} {
 					g.Expect(text).NotTo(ContainSubstring("hunter2"))
 					g.Expect(text).NotTo(ContainSubstring("'h'"))

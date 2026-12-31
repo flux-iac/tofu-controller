@@ -142,10 +142,9 @@ func decodeSecretValue(secret *v1.Secret, key string) (cty.Value, bool, error) {
 
 	ct, err := json.UnmarshalType(typeInfo)
 	if err != nil {
-		return cty.NilVal, false, err
+		return cty.NilVal, false, &InvalidInputError{Err: fmt.Errorf("secret %s key %q: invalid type", secret.Name, key+typeinfo.Suffix)}
 	}
 
-	// The decode error can quote part of the value, so it is not passed on.
 	cv, err := json.Unmarshal(secret.Data[key], ct)
 	if err != nil {
 		return cty.NilVal, false, &InvalidInputError{Err: fmt.Errorf("secret %s key %q: value does not match its declared type", secret.Name, key)}
