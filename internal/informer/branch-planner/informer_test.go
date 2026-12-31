@@ -18,6 +18,8 @@ import (
 	sourcev1 "github.com/fluxcd/source-controller/api/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
@@ -275,6 +277,89 @@ func TestInformerReadsProviderSecretJustInTime(t *testing.T) {
 	tokenType, token = fakeProvider.SetTokenArgsForCall(1)
 	g.Expect(tokenType).To(gom.Equal(provider.APITokenType))
 	g.Expect(token).To(gom.Equal("token-2"))
+}
+
+// TestInformerPostsEachPlanOnce verifies that a plan is posted once, even when
+// the plan is already stored in the cluster while the informer still handles
+// the update events from before it.
+func TestInformerPostsEachPlanOnce(t *testing.T) {
+	g := gom.NewWithT(t)
+	ns := newNamespace(t, g)
+	ctx := t.Context()
+
+	source := &sourcev1.GitRepository{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "once-source",
+			Namespace: ns.Name,
+		},
+		Spec: sourcev1.GitRepositorySpec{
+			URL: "https://github.com/tf-controller/helloworld",
+			Reference: &sourcev1.GitRepositoryRef{
+				Branch: "main",
+			},
+		},
+	}
+	expectToSucceed(t, g, k8sClient.Create(ctx, source))
+
+	tf := &infrav1.Terraform{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "once-helloworld",
+			Namespace: ns.Name,
+			Labels: map[string]string{
+				config.LabelKey:     config.LabelValue,
+				config.LabelPRIDKey: "1",
+			},
+		},
+		Spec: infrav1.TerraformSpec{
+			SourceRef: infrav1.CrossNamespaceSourceReference{
+				Name:      source.Name,
+				Namespace: ns.Name,
+				Kind:      "GitRepository",
+			},
+		},
+	}
+	expectToSucceed(t, g, k8sClient.Create(ctx, tf))
+
+	gitProvider := &providerfakes.FakeProvider{}
+	informer, err := NewInformer(
+		WithLogger(logr.Discard()),
+		WithClusterClient(k8sClient),
+		WithGitProvider(gitProvider),
+	)
+	g.Expect(err).NotTo(gom.HaveOccurred())
+	informer.synced = true
+
+	// writePlan stores the status in the same steps as the controller and
+	// returns the object after each step.
+	writePlan := func(revision string, planAt time.Time) []*unstructured.Unstructured {
+		states := []*unstructured.Unstructured{toUnstructured(g, tf)}
+		for _, step := range []func(){
+			func() { tf.Status.LastAttemptedRevision = revision },
+			func() { tf.Status.LastPlanAt = &metav1.Time{Time: planAt} },
+			func() { tf.Status.LastPlannedRevision = revision },
+		} {
+			patch := client.MergeFrom(tf.DeepCopy())
+			step()
+			expectToSucceed(t, g, k8sClient.Status().Patch(ctx, tf, patch))
+			states = append(states, toUnstructured(g, tf))
+		}
+		return states
+	}
+
+	now := time.Now()
+	for i, planAt := range []time.Time{now, now.Add(time.Minute)} {
+		states := writePlan(fmt.Sprintf("main@sha1:%d", i), planAt)
+		for j := 1; j < len(states); j++ {
+			informer.updateHandler(states[j-1], states[j])
+		}
+		g.Expect(gitProvider.AddCommentToPullRequestCallCount()).To(gom.Equal(i+1), "comments after plan %d", i+1)
+	}
+}
+
+func toUnstructured(g *gom.WithT, tf *infrav1.Terraform) *unstructured.Unstructured {
+	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(tf)
+	g.Expect(err).NotTo(gom.HaveOccurred())
+	return &unstructured.Unstructured{Object: obj}
 }
 
 func createSharedInformer(g *gom.WithT, ctx context.Context, client client.Client, dynamicClient dynamic.Interface) cache.SharedIndexInformer {
