@@ -6,6 +6,7 @@ import (
 
 	"github.com/flux-iac/tofu-controller/api/planid"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	infrav1 "github.com/flux-iac/tofu-controller/api/v1alpha2"
 	"github.com/flux-iac/tofu-controller/runner"
@@ -135,6 +136,11 @@ func (r *TerraformReconciler) plan(ctx context.Context, s *runnerSession, terraf
 		infrav1.TerraformPlannedWithChanges(terraform, s.revision, forceOrAutoApply, "Plan generated")
 	} else {
 		infrav1.TerraformPlannedNoChanges(terraform, s.revision, "Plan no changes")
+		// Health checks still have to run in this pass, so Ready must not be
+		// True yet. markReadyIfSettled sets it once they pass.
+		if r.shouldDoHealthChecks(terraform) {
+			infrav1.SetTerraformReadiness(terraform, metav1.ConditionUnknown, infrav1.PlannedNoChangesReason, "Plan no changes: "+s.revision, s.revision)
+		}
 	}
 
 	return r.checkpoint(ctx, s, terraform)

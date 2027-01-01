@@ -135,6 +135,7 @@ func TestDecisionShouldDoHealthChecks(t *testing.T) {
 		name       string
 		checks     []infrav1.HealthCheck
 		conditions []metav1.Condition
+		destroy    bool
 		want       bool
 	}{
 		{name: "no checks", checks: nil, conditions: []metav1.Condition{cond(infrav1.ConditionTypeApply, infrav1.TFExecApplySucceedReason)}, want: false},
@@ -144,12 +145,15 @@ func TestDecisionShouldDoHealthChecks(t *testing.T) {
 			cond(infrav1.ConditionTypeApply, infrav1.TFExecApplySucceedReason),
 			cond(infrav1.ConditionTypeHealthCheck, "HealthChecksSucceed"),
 		}, want: false},
+		{name: "Apply succeeded and no HealthCheck, destroy", checks: checks, conditions: []metav1.Condition{cond(infrav1.ConditionTypeApply, infrav1.TFExecApplySucceedReason)}, destroy: true, want: false},
+		{name: "HealthCheck reason HealthChecksFailed, destroy", checks: checks, conditions: []metav1.Condition{cond(infrav1.ConditionTypeHealthCheck, infrav1.HealthChecksFailedReason)}, destroy: true, want: false},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			g := NewWithT(t)
 			tf := &infrav1.Terraform{}
 			tf.Spec.HealthChecks = row.checks
+			tf.Spec.Destroy = row.destroy
 			tf.Status.Conditions = row.conditions
 			g.Expect(r.shouldDoHealthChecks(tf)).To(Equal(row.want))
 		})

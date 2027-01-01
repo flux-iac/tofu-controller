@@ -14,5 +14,5 @@ spec:
       type: http
       url: "http://httpbin.org/get"
     - name: tcp
-      type: http
-      url: "google.com:80"
+      type: tcp
+      address: "google.com:80"

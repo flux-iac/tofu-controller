@@ -657,6 +657,10 @@ func TerraformOutputsWritten(terraform *Terraform, revision string, message stri
 func TerraformApplied(terraform *Terraform, revision string, message string, isDestroyApply bool, entries []ResourceRef) *Terraform {
 	conditions.MarkTrue(terraform, ConditionTypeApply, TFExecApplySucceedReason, "%s", trimString(message, MaxConditionMessageLength))
 
+	// The last health check result is about the previous apply. Clear it so that
+	// the checks run again.
+	conditions.Delete(terraform, ConditionTypeHealthCheck)
+
 	if terraform.Status.Plan.IsDriftDetectionPlan {
 		terraform.Status.LastAppliedByDriftDetectionAt = &metav1.Time{Time: time.Now()}
 	}

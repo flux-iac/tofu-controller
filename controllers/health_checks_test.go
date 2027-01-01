@@ -3,15 +3,20 @@ package controllers
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	infrav1 "github.com/flux-iac/tofu-controller/api/v1alpha2"
+	"github.com/flux-iac/tofu-controller/runner"
 	"github.com/fluxcd/pkg/apis/meta"
+	"github.com/fluxcd/pkg/runtime/conditions"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -78,4 +83,46 @@ func TestHealthCheckFailureKeepsPlanPrompt(t *testing.T) {
 	hc := apimeta.FindStatusCondition(obj.Status.Conditions, infrav1.ConditionTypeHealthCheck)
 	g.Expect(hc).NotTo(BeNil())
 	g.Expect(hc.Reason).To(Equal(infrav1.HealthChecksFailedReason))
+}
+
+// TestReadyWaitsForHealthChecksAfterPlanNoChanges checks a plan with no changes
+// does not report Ready True while failed health checks still have to run again.
+func TestReadyWaitsForHealthChecksAfterPlanNoChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   metav1.ConditionStatus
+	}{
+		{name: "check passes", status: http.StatusOK, want: metav1.ConditionTrue},
+		{name: "check fails", status: http.StatusServiceUnavailable, want: metav1.ConditionFalse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewWithT(t)
+			r, s, obj, fr, _, c := newLoggedPass(t, "ready-waits")
+			fr.replies["Plan"] = &runner.PlanReply{Message: "ok", Drifted: false, PlanCreated: true}
+
+			var during []metav1.ConditionStatus
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				got := &infrav1.Terraform{}
+				if err := c.Get(context.Background(), client.ObjectKeyFromObject(obj), got); err == nil {
+					during = append(during, conditions.Get(got, meta.ReadyCondition).Status)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			obj.Spec.HealthChecks = []infrav1.HealthCheck{{Name: "http", Type: infrav1.HealthCheckTypeHttpGet, URL: srv.URL}}
+			conditions.MarkTrue(obj, infrav1.ConditionTypeApply, infrav1.TFExecApplySucceedReason, "applied")
+			infrav1.TerraformHealthCheckFailed(obj, "failed before")
+
+			err := r.reconcileNormal(context.Background(), s, obj, helloWorldSource(newArtifactServer(t)))
+
+			g.Expect(during).To(Equal([]metav1.ConditionStatus{metav1.ConditionUnknown}), "stored Ready while the check ran")
+			g.Expect(conditions.Get(obj, meta.ReadyCondition).Status).To(Equal(tc.want))
+			if tc.want == metav1.ConditionTrue {
+				g.Expect(err).NotTo(HaveOccurred())
+			} else {
+				g.Expect(err).To(HaveOccurred())
+			}
+		})
+	}
 }

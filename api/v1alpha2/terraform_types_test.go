@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fluxcd/pkg/runtime/conditions"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -78,4 +79,14 @@ func TestGetRetryInterval(t *testing.T) {
 			g.Expect(tt.terraform.GetRetryInterval()).To(Equal(tt.expectedRetryInterval))
 		})
 	}
+}
+
+func TestTerraformAppliedClearsHealthCheck(t *testing.T) {
+	g := NewWithT(t)
+	terraform := &Terraform{}
+	TerraformHealthCheckSucceeded(terraform, "Health checks succeeded")
+
+	TerraformApplied(terraform, "main/2", "Applied successfully", false, nil)
+
+	g.Expect(conditions.Has(terraform, ConditionTypeHealthCheck)).To(BeFalse())
 }
