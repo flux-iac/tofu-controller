@@ -150,6 +150,10 @@ func (i *Informer) updateHandler(oldObj, newObj any) {
 		return
 	}
 
+	// Compare the two objects of the event. The object from the API server may
+	// already hold the plan of a later event, which would post that plan twice.
+	newPlan := i.isNewPlan(old, new)
+
 	ctx := context.Background()
 
 	// The informer cache does not update when the status field is updated, so we need to get the object from api server.
@@ -194,7 +198,7 @@ func (i *Informer) updateHandler(oldObj, newObj any) {
 		return
 	}
 
-	if !i.isNewPlan(old, new) {
+	if !newPlan {
 		i.log.Info("Plan not updated", "namespace", new.Namespace, "name", new.Name, "pr-id", new.Labels[config.LabelPRIDKey])
 
 		return
