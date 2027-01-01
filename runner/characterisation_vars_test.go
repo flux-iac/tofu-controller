@@ -164,6 +164,66 @@ func TestCharacterisation_GenerateVarsForTF(t *testing.T) {
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(out).To(Equal(`{"values":{"count":"2","first":"1","last":"2"}}`))
 	})
+
+	t.Run("varsFrom secret with typed outputs", func(t *testing.T) {
+		g := NewWithT(t)
+		tf := newTerraform("app")
+		tf.Spec.VarsFrom = []infrav1.VarsReference{{Kind: "Secret", Name: "out"}}
+
+		out, err := generateVars(t, tf, secret("out", map[string]string{
+			"string":       `s`,
+			"number":       `3`,
+			"number__type": `"number"`,
+			"bool":         `true`,
+			"bool__type":   `"bool"`,
+			"null":         `null`,
+			"null__type":   `"dynamic"`,
+			"list":         `["a","b"]`,
+			"list__type":   `["list","string"]`,
+			"tuple":        `[1,"a"]`,
+			"tuple__type":  `["tuple",["number","string"]]`,
+			"set":          `[1,2,2]`,
+			"set__type":    `["set","number"]`,
+			"map":          `{"k":"v"}`,
+			"map__type":    `["map","string"]`,
+			"object":       `{"a":1}`,
+			"object__type": `["object",{"a":"number"}]`,
+		}))
+
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(out).To(Equal(`{"bool":true,"list":["a","b"],"map":{"k":"v"},"null":null,"number":3,"object":{"a":1},"set":[1,2],"string":"s","tuple":[1,"a"]}`))
+	})
+
+	t.Run("varsFrom secret varsKeys rename preserves type", func(t *testing.T) {
+		g := NewWithT(t)
+		tf := newTerraform("app")
+		tf.Spec.VarsFrom = []infrav1.VarsReference{
+			{Kind: "Secret", Name: "out", VarsKeys: []string{"list:renamed"}},
+		}
+
+		out, err := generateVars(t, tf, secret("out", map[string]string{
+			"list":       `["a","b"]`,
+			"list__type": `["list","string"]`,
+		}))
+
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(out).To(Equal(`{"renamed":["a","b"]}`))
+	})
+
+	t.Run("varsFrom untyped secret preserves json-like strings", func(t *testing.T) {
+		g := NewWithT(t)
+		tf := newTerraform("app")
+		tf.Spec.VarsFrom = []infrav1.VarsReference{{Kind: "Secret", Name: "raw"}}
+
+		out, err := generateVars(t, tf, secret("raw", map[string]string{
+			"bool":   `true`,
+			"list":   `["a","b"]`,
+			"number": `42`,
+		}))
+
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(out).To(Equal(`{"bool":"true","list":"[\"a\",\"b\"]","number":"42"}`))
+	})
 }
 
 func TestCharacterisation_GenerateVarsForTF_SetOfObjects(t *testing.T) {
@@ -244,31 +304,47 @@ func TestCharacterisation_Inventory(t *testing.T) {
 	})
 }
 
-// A secret input whose type information is bad fails the call, and neither
-// the error nor anything else the runner logs carries the secret value.
-func TestCharacterisation_ReadInputsBadTypeDoesNotLogValue(t *testing.T) {
-	for name, data := range map[string]map[string]string{
-		"type does not parse":           {"pw": "hunter2", "pw__type": `not a type`},
+// A secret whose type information is bad fails the call, and neither the error
+// nor anything else the runner logs carries the secret value.
+func TestCharacterisation_SecretBadTypeDoesNotLogValue(t *testing.T) {
+	consumers := map[string]func(*infrav1.Terraform){
+		"readInputsFromSecrets": func(tf *infrav1.Terraform) {
+			tf.Spec.ReadInputsFromSecrets = []infrav1.ReadInputsFromSecretSpec{{Name: "in", As: "in"}}
+		},
+		"varsFrom": func(tf *infrav1.Terraform) {
+			tf.Spec.VarsFrom = []infrav1.VarsReference{{Kind: "Secret", Name: "in"}}
+		},
+		"varsFrom varsKeys": func(tf *infrav1.Terraform) {
+			tf.Spec.VarsFrom = []infrav1.VarsReference{{Kind: "Secret", Name: "in", VarsKeys: []string{"pw:out"}}}
+		},
+	}
+	cases := map[string]map[string]string{
+		"type does not parse":           {"pw": "hunter2", "pw__type": "hunter2"},
+		"unknown type name":             {"pw": "x", "pw__type": `"hunter2"`},
 		"value does not match type":     {"pw": `"hunter2"`, "pw__type": `"number"`},
 		"unquoted string":               {"pw": "hunter2", "pw__type": `"string"`},
 		"object with an unexpected key": {"pw": `{"hunter2":"x"}`, "pw__type": `["object",{"a":"string"}]`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			g := NewWithT(t)
-			tf := newTerraform("app")
-			tf.Spec.ReadInputsFromSecrets = []infrav1.ReadInputsFromSecretSpec{{Name: "in", As: "in"}}
-			h := newHarness(t, secret("in", data))
-			wd := t.TempDir()
-			id := h.newSession(t, tf, newStubTerraform(t).Path(), wd)
+	}
+	for consumer, configure := range consumers {
+		for name, data := range cases {
+			t.Run(consumer+"/"+name, func(t *testing.T) {
+				g := NewWithT(t)
+				tf := newTerraform("app")
+				configure(tf)
+				h := newHarness(t, secret("in", data))
+				wd := t.TempDir()
+				id := h.newSession(t, tf, newStubTerraform(t).Path(), wd)
 
-			_, err := h.Client.GenerateVarsForTF(t.Context(), &runner.GenerateVarsForTFRequest{TfInstance: id, WorkingDir: wd})
+				_, err := h.Client.GenerateVarsForTF(t.Context(), &runner.GenerateVarsForTFRequest{TfInstance: id, WorkingDir: wd})
 
-			g.Expect(err).To(HaveOccurred())
-			for _, text := range []string{status.Convert(err).Message(), h.Logs.String()} {
-				g.Expect(text).NotTo(ContainSubstring("hunter2"))
-				g.Expect(text).NotTo(ContainSubstring("'h'"))
-			}
-			g.Expect(h.Logs.String()).To(ContainSubstring(`"msg"="rpc failed"`))
-		})
+				g.Expect(err).To(HaveOccurred())
+				g.Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				for _, text := range []string{status.Convert(err).Message(), h.Logs.String()} {
+					g.Expect(text).NotTo(ContainSubstring("hunter2"))
+					g.Expect(text).NotTo(ContainSubstring("'h'"))
+				}
+				g.Expect(h.Logs.String()).To(ContainSubstring(`"msg"="rpc failed"`))
+			})
+		}
 	}
 }
